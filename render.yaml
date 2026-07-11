@@ -42,7 +42,10 @@ services:
       - key: AUTH_PASSWORD
         value: demo
       - key: NODE_STATS_URL
-        value: http://node-stats-api:3000
+        fromService:
+          name: node-stats-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
 
   # --- Frontend (Vite/React) como sitio estatico ---
   - type: web
