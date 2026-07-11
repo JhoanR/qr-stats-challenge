@@ -1,0 +1,40 @@
+# Orquesta ambos servicios. Solo go-qr-api se expone al host (:8080).
+# node-stats-api es interno: Go lo alcanza por nombre de servicio en la red qrnet.
+
+services:
+  node-stats-api:
+    build: ./node-stats-api
+    environment:
+      PORT: "3000"
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      DIAGONAL_EPSILON: "1e-9"
+    expose:
+      - "3000"          # visible solo dentro de la red, NO publicado al host
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O-", "http://localhost:3000/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    networks:
+      - qrnet
+
+  go-qr-api:
+    build: ./go-qr-api
+    environment:
+      PORT: "8080"
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+      NODE_STATS_URL: http://node-stats-api:3000
+      AUTH_USERNAME: ${AUTH_USERNAME:-demo}
+      AUTH_PASSWORD: ${AUTH_PASSWORD:-demo}
+    ports:
+      - "8080:8080"     # único puerto publicado al host
+    depends_on:
+      node-stats-api:
+        condition: service_healthy   # Go arranca cuando Node ya está sano
+    networks:
+      - qrnet
+
+networks:
+  qrnet:
+    driver: bridge

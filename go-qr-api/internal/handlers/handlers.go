@@ -1,0 +1,88 @@
+// Package handlers wires the HTTP layer (Fiber) to the qr and statsclient packages.
+package handlers
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/gofiber/fiber/v3"
+
+	"qrgateway/internal/auth"
+	"qrgateway/internal/qr"
+	"qrgateway/internal/statsclient"
+)
+
+// Login validates demo credentials and returns a signed JWT.
+func Login(mgr *auth.Manager, user, pass string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := json.Unmarshal(c.Body(), &body); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest, "invalid JSON body")
+		}
+		if body.Username != user || body.Password != pass {
+			return fiber.NewError(fiber.StatusUnauthorized, "invalid credentials")
+		}
+		token, expiresAt, err := mgr.Issue(body.Username)
+		if err != nil {
+			return fiber.NewError(fiber.StatusInternalServerError, "could not issue token")
+		}
+		return c.JSON(fiber.Map{
+			"token":      token,
+			"token_type": "Bearer",
+			"expires_in": int(time.Until(expiresAt).Seconds()),
+		})
+	}
+}
+
+// QR is the main endpoint: validates + factorizes the matrix, calls the Node
+// stats service, and returns the combined result.
+func QR(client *statsclient.Client) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		var body struct {
+			Matrix [][]float64 `json:"matrix"`
+			Mode   string      `json:"mode"`
+		}
+		if err := json.Unmarshal(c.Body(), &body); err != nil {
+			return fiber.NewError(fiber.StatusBadRequest,
+				"invalid JSON body: 'matrix' must be an array of arrays of numbers")
+		}
+
+		result, err := qr.Factorize(body.Matrix, body.Mode)
+		if err != nil {
+			switch {
+			case errors.Is(err, qr.ErrWide):
+				return fiber.NewError(fiber.StatusUnprocessableEntity, err.Error())
+			case errors.Is(err, qr.ErrEmpty), errors.Is(err, qr.ErrNotRectangular):
+				return fiber.NewError(fiber.StatusBadRequest, err.Error())
+			default:
+				return fiber.NewError(fiber.StatusBadRequest, err.Error())
+			}
+		}
+
+		// Forward the caller's token to the Node service.
+		bearer, _ := c.Locals("token").(string)
+
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+
+		stats, err := client.Stats(ctx, bearer, result.Q, result.R)
+		if err != nil {
+			return fiber.NewError(fiber.StatusBadGateway, "stats service error: "+err.Error())
+		}
+
+		return c.JSON(fiber.Map{
+			"input": fiber.Map{"rows": result.Rows, "cols": result.Cols},
+			"qr": fiber.Map{
+				"mode": result.Mode,
+				"Q":    result.Q,
+				"R":    result.R,
+			},
+			"stats": stats,
+		})
+	}
+}

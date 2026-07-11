@@ -1,0 +1,17 @@
+{
+  "name": "node-stats-api",
+  "version": "1.0.0",
+  "description": "Statistics API for QR matrices (Interseguro coding challenge)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "express": "^5.2.0",
+    "jsonwebtoken": "^9.0.2"
+  }
+}

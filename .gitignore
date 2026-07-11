@@ -1,0 +1,23 @@
+# Go
+go-qr-api/bin/
+go-qr-api/*.exe
+*.test
+*.out
+
+# Node
+node_modules/
+npm-debug.log*
+.pnpm-debug.log*
+
+# Frontend build
+frontend/dist/
+frontend/.vite/
+
+# Env / secrets
+.env
+*.env.local
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
