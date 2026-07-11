@@ -28,6 +28,8 @@ export default function App() {
     showNotice,
     prepare: prepareServices,
   } = useServiceReadiness();
+  const serviceFailed = serviceStatus === 'failed';
+  const serviceDelayed = serviceStatus === 'delayed';
 
   function loadExample(kind) {
     setMatrix(EXAMPLES[kind].map((r) => r.slice()));
@@ -108,28 +110,30 @@ export default function App() {
       {showNotice && (
         <div
           className={`service-notice ${
-            serviceStatus === 'failed'
-              ? 'service-notice-error'
-              : ''
+            serviceFailed ? 'service-notice-error' : ''
           }`}
           role="status"
           aria-live="polite"
         >
           <div>
             <strong>
-              {serviceStatus === 'failed'
-                ? 'No fue posible iniciar los servicios.'
-                : 'Preparando servicios gratuitos…'}
+              {serviceFailed
+                ? 'No fue posible verificar los servicios.'
+                : serviceDelayed
+                  ? 'Los servicios siguen iniciando…'
+                  : 'Preparando servicios gratuitos…'}
             </strong>
 
             <p>
-              {serviceStatus === 'failed'
-                ? 'Verifica tu conexión y vuelve a intentarlo.'
-                : 'La primera carga puede tardar cerca de un minuto.'}
+              {serviceFailed
+                ? 'El servicio respondió con un error no recuperable. Revisa la configuración del despliegue.'
+                : serviceDelayed
+                  ? 'Render está tardando más de lo habitual. La comprobación continúa automáticamente.'
+                  : 'La primera carga puede tardar alrededor de un minuto.'}
             </p>
           </div>
 
-          {serviceStatus === 'failed' && (
+          {serviceFailed && (
             <button
               className="btn btn-ghost"
               type="button"
