@@ -17,6 +17,14 @@ import (
 // token was forwarded and returns canned statistics.
 func mockStatsServer() *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/health" {
+			w.Header().Set("Content-Type", "application/json")
+			io.WriteString(
+				w,
+				`{"status":"ok","service":"node-stats-api"}`,
+			)
+			return
+		}
 		if r.URL.Path != "/api/v1/stats" {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -112,5 +120,28 @@ func TestIntegration_WideMatrix(t *testing.T) {
 	resp = do(t, app, http.MethodPost, "/api/v1/qr", lr.Token, `{"matrix":[[1,2,3],[4,5,6]]}`)
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Errorf("wide-matrix status = %d, want 422", resp.StatusCode)
+	}
+}
+
+func TestIntegration_Ready(t *testing.T) {
+	node := mockStatsServer()
+	defer node.Close()
+
+	app := newApp(testConfig(node.URL))
+
+	resp := do(
+		t,
+		app,
+		http.MethodGet,
+		"/ready",
+		"",
+		"",
+	)
+
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf(
+			"ready status = %d, want 200",
+			resp.StatusCode,
+		)
 	}
 }

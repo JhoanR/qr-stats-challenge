@@ -86,3 +86,34 @@ func QR(client *statsclient.Client) fiber.Handler {
 		})
 	}
 }
+
+// Ready verifies that the gateway and the Node dependency are available.
+func Ready(client *statsclient.Client) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		c.Set("Cache-Control", "no-store")
+
+		ctx, cancel := context.WithTimeout(
+			context.Background(),
+			5*time.Second,
+		)
+		defer cancel()
+
+		if err := client.Health(ctx); err != nil {
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{
+				"status": "warming",
+				"services": fiber.Map{
+					"go":   "ready",
+					"node": "warming",
+				},
+			})
+		}
+
+		return c.JSON(fiber.Map{
+			"status": "ready",
+			"services": fiber.Map{
+				"go":   "ready",
+				"node": "ready",
+			},
+		})
+	}
+}

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { login } from '../api.js';
 
-export default function AuthBar({ token, onToken }) {
+export default function AuthBar({ token, onToken, disabled = false }) {
   const [username, setUsername] = useState('demo');
   const [password, setPassword] = useState('demo');
   const [busy, setBusy] = useState(false);
@@ -34,6 +34,7 @@ export default function AuthBar({ token, onToken }) {
           onChange={(e) => setUsername(e.target.value)}
           placeholder="usuario"
           aria-label="usuario"
+          disabled={busy || disabled}
         />
         <input
           className="field"
@@ -43,8 +44,19 @@ export default function AuthBar({ token, onToken }) {
           placeholder="clave"
           aria-label="clave"
         />
-        <button className="btn btn-ghost" onClick={connect} disabled={busy}>
-          {busy ? 'Conectando…' : token ? 'Reconectar' : 'Conectar'}
+        <button
+          className="btn btn-ghost"
+          type="button"
+          onClick={connect}
+          disabled={busy || disabled}
+        >
+          {busy
+            ? 'Conectando…'
+            : disabled
+              ? 'Preparando…'
+              : token
+                ? 'Reconectar'
+                : 'Conectar'}
         </button>
       </div>
       {error && <p className="msg msg-error authbar-msg">{error}</p>}
