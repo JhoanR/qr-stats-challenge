@@ -44,7 +44,7 @@ type Client struct {
 func New(baseURL string) *Client {
 	return &Client{
 		baseURL: baseURL,
-		http:    &http.Client{Timeout: 5 * time.Second},
+		http:    &http.Client{Timeout: 60 * time.Second},
 	}
 }
 

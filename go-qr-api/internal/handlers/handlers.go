@@ -67,7 +67,7 @@ func QR(client *statsclient.Client) fiber.Handler {
 		// Forward the caller's token to the Node service.
 		bearer, _ := c.Locals("token").(string)
 
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 65*time.Second)
 		defer cancel()
 
 		stats, err := client.Stats(ctx, bearer, result.Q, result.R)
