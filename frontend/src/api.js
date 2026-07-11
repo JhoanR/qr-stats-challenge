@@ -1,4 +1,4 @@
-const BASE = import.meta.env.VITE_API_URL || 'https://go-qr-api.onrender.com';
+const BASE = 'https://go-qr-api.onrender.com';
 
 export async function login(username, password) {
   const res = await fetch(`${BASE}/api/v1/auth/login`, {
