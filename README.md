@@ -6,7 +6,7 @@ estadísticas sobre él. Incluye frontend, autenticación JWT, Docker y tests.
 
 ## Demo
 
-- **App:** _(completar con la URL tras el deploy)_
+- **App:** https://qr-frontend-490a.onrender.com
 - **Login:** usuario `demo`, clave `demo`
 
 > El hosting es de capa gratuita, así que la primera carga tras un rato inactivo
