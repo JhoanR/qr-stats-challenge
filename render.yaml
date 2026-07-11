@@ -51,7 +51,7 @@ services:
   - type: web
     name: qr-frontend
     runtime: static
-    buildCommand: cd frontend && npm ci && npm run build
+    buildCommand: cd frontend && test -n "$VITE_API_URL" && npm ci && npm run build
     staticPublishPath: ./frontend/dist
     envVars:
       - key: VITE_API_URL

@@ -40,6 +40,8 @@ func newApp(cfg config.Config) *fiber.App {
 		return c.JSON(fiber.Map{"status": "ok", "service": "go-qr-api"})
 	})
 
+	app.Get("/ready", handlers.Ready(statsCli))
+
 	api := app.Group("/api/v1")
 	api.Post("/auth/login", handlers.Login(authMgr, cfg.AuthUser, cfg.AuthPass))
 	api.Post("/qr", authMgr.Middleware(), handlers.QR(statsCli))

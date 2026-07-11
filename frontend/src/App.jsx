@@ -1,9 +1,13 @@
 import { useState } from 'react';
+import { useServiceReadiness } from './hooks/useServiceReadiness.js';
 import AuthBar from './components/AuthBar.jsx';
 import MatrixEditor from './components/MatrixEditor.jsx';
 import Matrix from './components/Matrix.jsx';
 import StatsPanel from './components/StatsPanel.jsx';
-import { factorize } from './api.js';
+import {
+  factorize,
+  isTransientServiceError,
+} from './api.js';
 
 const EXAMPLES = {
   square: [['12', '-51', '4'], ['6', '167', '-68'], ['-4', '24', '-41']],
@@ -19,6 +23,11 @@ export default function App() {
   const [result, setResult] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const {
+    status: serviceStatus,
+    showNotice,
+    prepare: prepareServices,
+  } = useServiceReadiness();
 
   function loadExample(kind) {
     setMatrix(EXAMPLES[kind].map((r) => r.slice()));
@@ -48,8 +57,30 @@ export default function App() {
     }
     setLoading(true);
     try {
-      const data = await factorize(token, parsed, mode);
+
+      let data;
+
+      try {
+        data = await factorize(token, parsed, mode);
+      } catch (requestError) {
+        if (!isTransientServiceError(requestError)) {
+          throw requestError;
+        }
+
+        const ready = await prepareServices();
+
+        if (!ready) {
+          throw new Error(
+            'No fue posible iniciar los servicios. Pulsa Reintentar.'
+          );
+        }
+
+        // La operación es de cálculo y puede repetirse de forma segura.
+        data = await factorize(token, parsed, mode);
+      }
+
       setResult(data);
+
     } catch (e) {
       setError(e.message);
     } finally {
@@ -67,8 +98,48 @@ export default function App() {
             <p className="brand-sub">Go · QR&nbsp;&nbsp;→&nbsp;&nbsp;Node · estadísticas</p>
           </div>
         </div>
-        <AuthBar token={token} onToken={setToken} />
+        <AuthBar
+          token={token}
+          onToken={setToken}
+          disabled={serviceStatus !== 'ready'}
+        />
       </header>
+
+      {showNotice && (
+        <div
+          className={`service-notice ${
+            serviceStatus === 'failed'
+              ? 'service-notice-error'
+              : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <div>
+            <strong>
+              {serviceStatus === 'failed'
+                ? 'No fue posible iniciar los servicios.'
+                : 'Preparando servicios gratuitos…'}
+            </strong>
+
+            <p>
+              {serviceStatus === 'failed'
+                ? 'Verifica tu conexión y vuelve a intentarlo.'
+                : 'La primera carga puede tardar cerca de un minuto.'}
+            </p>
+          </div>
+
+          {serviceStatus === 'failed' && (
+            <button
+              className="btn btn-ghost"
+              type="button"
+              onClick={prepareServices}
+            >
+              Reintentar
+            </button>
+          )}
+        </div>
+      )}
 
       <main className="board">
         <section className="panel">
@@ -92,8 +163,16 @@ export default function App() {
                 <option value="full">full</option>
               </select>
             </label>
-            <button className="btn btn-primary" onClick={run} disabled={loading}>
-              {loading ? 'Calculando…' : 'Factorizar'}
+            <button
+              className="btn btn-primary"
+              onClick={run}
+              disabled={loading || serviceStatus !== 'ready'}
+            >
+              {loading
+                ? 'Calculando…'
+                : serviceStatus !== 'ready'
+                  ? 'Preparando…'
+                  : 'Factorizar'}
             </button>
           </div>
 

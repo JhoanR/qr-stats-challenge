@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -27,6 +28,34 @@ type Diagonal struct {
 	Any bool `json:"any"`
 }
 
+// Health verifies whether the Node statistics service is available.
+func (c *Client) Health(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(
+		ctx,
+		http.MethodGet,
+		c.baseURL+"/health",
+		nil,
+	)
+	if err != nil {
+		return err
+	}
+
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf(
+			"stats service health returned status %d",
+			resp.StatusCode,
+		)
+	}
+
+	return nil
+}
+
 // Stats mirrors the Node statistics response.
 type Stats struct {
 	Max      float64  `json:"max"`
@@ -43,7 +72,7 @@ type Client struct {
 
 func New(baseURL string) *Client {
 	return &Client{
-		baseURL: baseURL,
+		baseURL: strings.TrimRight(baseURL, "/"),
 		http:    &http.Client{Timeout: 60 * time.Second},
 	}
 }
