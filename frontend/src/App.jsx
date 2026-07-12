@@ -72,9 +72,7 @@ export default function App() {
         const ready = await prepareServices();
 
         if (!ready) {
-          throw new Error(
-            'No fue posible iniciar los servicios. Pulsa Reintentar.'
-          );
+          return;
         }
 
         // La operación es de cálculo y puede repetirse de forma segura.
@@ -128,12 +126,12 @@ export default function App() {
               {serviceFailed
                 ? 'El servicio respondió con un error no recuperable. Revisa la configuración del despliegue.'
                 : serviceDelayed
-                  ? 'Render está tardando más de lo habitual. La comprobación continúa automáticamente.'
+                  ? 'Render está tardando más de lo habitual. Pulsa Reintentar para continuar.'
                   : 'La primera carga puede tardar alrededor de un minuto.'}
             </p>
           </div>
 
-          {serviceFailed && (
+          {(serviceFailed || serviceDelayed) && (
             <button
               className="btn btn-ghost"
               type="button"
