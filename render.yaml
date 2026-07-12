@@ -59,6 +59,11 @@ services:
           name: go-qr-api
           type: web
           envVarKey: RENDER_EXTERNAL_URL
+      - key: VITE_NODE_URL
+        fromService:
+          name: node-stats-api
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
     routes:
       - type: rewrite
         source: /*
