@@ -118,7 +118,7 @@ export default function App() {
               {serviceFailed
                 ? 'No fue posible verificar los servicios.'
                 : serviceDelayed
-                  ? 'Los servicios siguen iniciando…'
+                  ? 'Los servicios están tardando más de lo esperado.'
                   : 'Preparando servicios gratuitos…'}
             </strong>
 
@@ -126,8 +126,8 @@ export default function App() {
               {serviceFailed
                 ? 'El servicio respondió con un error no recuperable. Revisa la configuración del despliegue.'
                 : serviceDelayed
-                  ? 'Los dos intentos automáticos terminaron sin respuesta. Pulsa Reintentar para volver a comprobar.'
-                  : 'La primera carga puede tardar alrededor de un minuto.'}
+                  ? 'Pulsa Reintentar para volver a iniciar la comprobación.'
+                  : 'Render está iniciando las APIs. La primera carga puede tardar uno o dos minutos.'}
             </p>
           </div>
 

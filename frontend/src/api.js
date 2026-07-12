@@ -1,4 +1,7 @@
-import { API_BASE_URL } from './config.js';
+import {
+  API_BASE_URL,
+  NODE_BASE_URL,
+} from './config.js';
 
 export class ApiError extends Error {
   constructor(message, status = 0, cause = null) {
@@ -87,32 +90,18 @@ export async function checkReadiness(signal) {
   };
 }
 
-export async function warmupServices(signal) {
-  let response;
-
+export async function wakeNodeService(signal) {
   try {
-    response = await fetch(`${API_BASE_URL}/warmup`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-      },
+    await fetch(`${NODE_BASE_URL}/health`, {
+      method: 'GET',
+      mode: 'no-cors',
+      cache: 'no-store',
       signal,
     });
-  } catch (cause) {
-    throw new ApiError(
-      'No se pudo completar la preparación de los servicios.',
-      0,
-      cause
-    );
+  } catch {
+    // La solicitud puede terminar mientras Render inicia el servicio.
+    // /ready será la fuente real para confirmar disponibilidad.
   }
-
-  const data = await readJson(response);
-
-  return {
-    ready: response.ok && data.status === 'ready',
-    status: response.status,
-    data,
-  };
 }
 
 export function isTransientServiceError(error) {
