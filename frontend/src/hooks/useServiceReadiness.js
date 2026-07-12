@@ -13,6 +13,13 @@ import {
 const NOTICE_AFTER_MS = 1_200;
 const QUICK_CHECK_TIMEOUT_MS = 10_000;
 const WARMUP_TIMEOUT_MS = 130_000;
+const WARMUP_RETRY_DELAY_MS = 3_000;
+const MAX_WARMUP_ATTEMPTS = 2;
+
+const sleep = (milliseconds) =>
+  new Promise((resolve) =>
+    window.setTimeout(resolve, milliseconds)
+  );
 
 function isTerminalClientError(status) {
   return (
@@ -20,6 +27,30 @@ function isTerminalClientError(status) {
     status < 500 &&
     ![408, 429].includes(status)
   );
+}
+
+async function executeWithTimeout(
+  operation,
+  timeoutMs,
+  controllerRef
+) {
+  const controller = new AbortController();
+  controllerRef.current = controller;
+
+  const timer = window.setTimeout(
+    () => controller.abort(),
+    timeoutMs
+  );
+
+  try {
+    return await operation(controller.signal);
+  } finally {
+    window.clearTimeout(timer);
+
+    if (controllerRef.current === controller) {
+      controllerRef.current = null;
+    }
+  }
 }
 
 export function useServiceReadiness() {
@@ -49,25 +80,18 @@ export function useServiceReadiness() {
       }, NOTICE_AFTER_MS);
 
       try {
-        // 1. Verificación rápida.
-        const readyController = new AbortController();
-        activeController.current = readyController;
-
-        const readyTimer = window.setTimeout(
-          () => readyController.abort(),
-          QUICK_CHECK_TIMEOUT_MS
-        );
-
+        // Comprobación rápida: si ambos servicios están activos,
+        // la aplicación se habilita sin mostrar el aviso.
         let readiness = null;
 
         try {
-          readiness = await checkReadiness(
-            readyController.signal
+          readiness = await executeWithTimeout(
+            checkReadiness,
+            QUICK_CHECK_TIMEOUT_MS,
+            activeController
           );
         } catch {
           // Go puede estar despertando.
-        } finally {
-          window.clearTimeout(readyTimer);
         }
 
         if (readiness?.ready) {
@@ -91,54 +115,60 @@ export function useServiceReadiness() {
           return false;
         }
 
-        // 2. Calentamiento controlado.
         if (mounted.current) {
           setStatus('warming');
           setShowNotice(true);
         }
 
-        const warmupController = new AbortController();
-        activeController.current = warmupController;
-
-        const warmupTimer = window.setTimeout(
-          () => warmupController.abort(),
-          WARMUP_TIMEOUT_MS
-        );
-
-        let warmup = null;
-
-        try {
-          warmup = await warmupServices(
-            warmupController.signal
-          );
-        } catch {
-          // El servicio puede exceder el tiempo habitual.
-        } finally {
-          window.clearTimeout(warmupTimer);
-        }
-
-        if (warmup?.ready) {
-          if (mounted.current) {
-            setStatus('ready');
-            setShowNotice(false);
-          }
-
-          return true;
-        }
-
-        if (
-          warmup &&
-          isTerminalClientError(warmup.status)
+        // Hasta dos intentos automáticos de calentamiento.
+        for (
+          let attempt = 1;
+          attempt <= MAX_WARMUP_ATTEMPTS;
+          attempt += 1
         ) {
-          if (mounted.current) {
-            setStatus('failed');
-            setShowNotice(true);
+          if (!mounted.current) {
+            return false;
           }
 
-          return false;
+          if (attempt > 1) {
+            await sleep(WARMUP_RETRY_DELAY_MS);
+          }
+
+          let warmup = null;
+
+          try {
+            warmup = await executeWithTimeout(
+              warmupServices,
+              WARMUP_TIMEOUT_MS,
+              activeController
+            );
+          } catch {
+            // Timeout o error de red transitorio.
+          }
+
+          if (warmup?.ready) {
+            if (mounted.current) {
+              setStatus('ready');
+              setShowNotice(false);
+            }
+
+            return true;
+          }
+
+          if (
+            warmup &&
+            isTerminalClientError(warmup.status)
+          ) {
+            if (mounted.current) {
+              setStatus('failed');
+              setShowNotice(true);
+            }
+
+            return false;
+          }
         }
 
-        // No es un fallo definitivo: permite reintentar.
+        // Los dos intentos terminaron sin un error definitivo.
         if (mounted.current) {
           setStatus('delayed');
           setShowNotice(true);
