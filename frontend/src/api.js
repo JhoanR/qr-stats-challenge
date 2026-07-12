@@ -87,6 +87,34 @@ export async function checkReadiness(signal) {
   };
 }
 
+export async function warmupServices(signal) {
+  let response;
+
+  try {
+    response = await fetch(`${API_BASE_URL}/warmup`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+      },
+      signal,
+    });
+  } catch (cause) {
+    throw new ApiError(
+      'No se pudo completar la preparación de los servicios.',
+      0,
+      cause
+    );
+  }
+
+  const data = await readJson(response);
+
+  return {
+    ready: response.ok && data.status === 'ready',
+    status: response.status,
+    data,
+  };
+}
+
 export function isTransientServiceError(error) {
   return (
     error instanceof ApiError &&

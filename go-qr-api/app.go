@@ -41,6 +41,7 @@ func newApp(cfg config.Config) *fiber.App {
 	})
 
 	app.Get("/ready", handlers.Ready(statsCli))
+	app.Post("/warmup", handlers.Warmup(statsCli))
 
 	api := app.Group("/api/v1")
 	api.Post("/auth/login", handlers.Login(authMgr, cfg.AuthUser, cfg.AuthPass))

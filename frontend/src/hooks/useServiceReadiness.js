@@ -1,21 +1,25 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { checkReadiness } from '../api.js';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import {
+  checkReadiness,
+  warmupServices,
+} from '../api.js';
 
 const NOTICE_AFTER_MS = 1_200;
-const DELAYED_AFTER_MS = 90_000;
-const REQUEST_TIMEOUT_MS = 10_000;
-const RETRY_INTERVAL_MS = 5_000;
+const QUICK_CHECK_TIMEOUT_MS = 10_000;
+const WARMUP_TIMEOUT_MS = 130_000;
 
-const sleep = (milliseconds) =>
-  new Promise((resolve) => window.setTimeout(resolve, milliseconds));
-
-function isTerminalStatus(status) {
-  if (status < 400 || status >= 500) {
-    return false;
-  }
-
-  // Estos estados pueden recuperarse esperando.
-  return status !== 408 && status !== 429;
+function isTerminalClientError(status) {
+  return (
+    status >= 400 &&
+    status < 500 &&
+    ![408, 429].includes(status)
+  );
 }
 
 export function useServiceReadiness() {
@@ -27,14 +31,11 @@ export function useServiceReadiness() {
   const activeController = useRef(null);
 
   const prepare = useCallback(() => {
-    // Evita iniciar varias comprobaciones simultáneas.
     if (inFlight.current) {
       return inFlight.current;
     }
 
     const task = (async () => {
-      const startedAt = Date.now();
-
       if (mounted.current) {
         setStatus('checking');
         setShowNotice(false);
@@ -48,67 +49,99 @@ export function useServiceReadiness() {
       }, NOTICE_AFTER_MS);
 
       try {
-        // No existe un límite global de espera.
-        // La comprobación continúa hasta estar listo,
-        // encontrar un error definitivo o desmontar el componente.
-        while (mounted.current) {
-          const elapsed = Date.now() - startedAt;
+        // 1. Verificación rápida.
+        const readyController = new AbortController();
+        activeController.current = readyController;
 
-          if (elapsed >= DELAYED_AFTER_MS) {
-            setStatus('delayed');
-            setShowNotice(true);
-          }
+        const readyTimer = window.setTimeout(
+          () => readyController.abort(),
+          QUICK_CHECK_TIMEOUT_MS
+        );
 
-          const controller = new AbortController();
-          activeController.current = controller;
+        let readiness = null;
 
-          const requestTimer = window.setTimeout(
-            () => controller.abort(),
-            REQUEST_TIMEOUT_MS
+        try {
+          readiness = await checkReadiness(
+            readyController.signal
           );
+        } catch {
+          // Go puede estar despertando.
+        } finally {
+          window.clearTimeout(readyTimer);
+        }
 
-          try {
-            const readiness = await checkReadiness(controller.signal);
-
-            if (readiness.ready) {
-              if (mounted.current) {
-                setStatus('ready');
-                setShowNotice(false);
-              }
-
-              return true;
-            }
-
-            // Un 503 significa que Node continúa iniciando.
-            // Los errores 5xx se consideran transitorios.
-            if (isTerminalStatus(readiness.status)) {
-              if (mounted.current) {
-                setStatus('failed');
-                setShowNotice(true);
-              }
-
-              return false;
-            }
-          } catch {
-            // Timeout, error de red o servicio dormido:
-            // se consideran condiciones transitorias.
-          } finally {
-            window.clearTimeout(requestTimer);
-
-            if (activeController.current === controller) {
-              activeController.current = null;
-            }
+        if (readiness?.ready) {
+          if (mounted.current) {
+            setStatus('ready');
+            setShowNotice(false);
           }
 
-          if (
-            mounted.current &&
-            Date.now() - startedAt < DELAYED_AFTER_MS
-          ) {
-            setStatus('warming');
+          return true;
+        }
+
+        if (
+          readiness &&
+          isTerminalClientError(readiness.status)
+        ) {
+          if (mounted.current) {
+            setStatus('failed');
             setShowNotice(true);
           }
 
-          await sleep(RETRY_INTERVAL_MS);
+          return false;
+        }
+
+        // 2. Calentamiento controlado.
+        if (mounted.current) {
+          setStatus('warming');
+          setShowNotice(true);
+        }
+
+        const warmupController = new AbortController();
+        activeController.current = warmupController;
+
+        const warmupTimer = window.setTimeout(
+          () => warmupController.abort(),
+          WARMUP_TIMEOUT_MS
+        );
+
+        let warmup = null;
+
+        try {
+          warmup = await warmupServices(
+            warmupController.signal
+          );
+        } catch {
+          // El servicio puede exceder el tiempo habitual.
+        } finally {
+          window.clearTimeout(warmupTimer);
+        }
+
+        if (warmup?.ready) {
+          if (mounted.current) {
+            setStatus('ready');
+            setShowNotice(false);
+          }
+
+          return true;
+        }
+
+        if (
+          warmup &&
+          isTerminalClientError(warmup.status)
+        ) {
+          if (mounted.current) {
+            setStatus('failed');
+            setShowNotice(true);
+          }
+
+          return false;
+        }
+
+        // No es un fallo definitivo: permite reintentar.
+        if (mounted.current) {
+          setStatus('delayed');
+          setShowNotice(true);
         }
 
         return false;

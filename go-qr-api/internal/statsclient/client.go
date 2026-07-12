@@ -28,8 +28,10 @@ type Diagonal struct {
 	Any bool `json:"any"`
 }
 
-// Health verifies whether the Node statistics service is available.
-func (c *Client) Health(ctx context.Context) error {
+func (c *Client) healthStatus(
+	ctx context.Context,
+	client *http.Client,
+) (int, error) {
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodGet,
@@ -37,23 +39,87 @@ func (c *Client) Health(ctx context.Context) error {
 		nil,
 	)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	resp, err := c.http.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
 
-	if resp.StatusCode != http.StatusOK {
+	return resp.StatusCode, nil
+}
+
+// Health performs a quick readiness check.
+func (c *Client) Health(ctx context.Context) error {
+	status, err := c.healthStatus(ctx, c.http)
+	if err != nil {
+		return err
+	}
+
+	if status != http.StatusOK {
 		return fmt.Errorf(
 			"stats service health returned status %d",
-			resp.StatusCode,
+			status,
 		)
 	}
 
 	return nil
+}
+
+// WaitUntilHealthy triggers the Node service and waits until it is ready.
+func (c *Client) WaitUntilHealthy(ctx context.Context) error {
+	var lastErr error
+
+	for {
+		attemptCtx, cancel := context.WithTimeout(
+			ctx,
+			90*time.Second,
+		)
+
+		status, err := c.healthStatus(
+			attemptCtx,
+			c.warmupHTTP,
+		)
+
+		cancel()
+
+		switch {
+		case err == nil && status == http.StatusOK:
+			return nil
+
+		case err != nil:
+			lastErr = err
+
+		case status >= 400 &&
+			status < 500 &&
+			status != http.StatusRequestTimeout &&
+			status != http.StatusTooManyRequests:
+
+			return fmt.Errorf(
+				"stats service health returned non-retryable status %d",
+				status,
+			)
+
+		default:
+			lastErr = fmt.Errorf(
+				"stats service health returned status %d",
+				status,
+			)
+		}
+
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf(
+				"stats service did not become ready: %w",
+				lastErr,
+			)
+
+		case <-time.After(2 * time.Second):
+			// Render puede responder temporalmente 502/503/504.
+		}
+	}
 }
 
 // Stats mirrors the Node statistics response.
@@ -66,14 +132,24 @@ type Stats struct {
 }
 
 type Client struct {
-	baseURL string
-	http    *http.Client
+	baseURL    string
+	http       *http.Client
+	warmupHTTP *http.Client
 }
 
 func New(baseURL string) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		http:    &http.Client{Timeout: 60 * time.Second},
+
+		// Operaciones normales de estadísticas.
+		http: &http.Client{
+			Timeout: 60 * time.Second,
+		},
+
+		// Cliente exclusivo para el cold start de Render.
+		warmupHTTP: &http.Client{
+			Timeout: 90 * time.Second,
+		},
 	}
 }
 
