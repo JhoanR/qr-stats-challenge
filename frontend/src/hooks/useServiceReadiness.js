@@ -7,19 +7,19 @@ import {
 
 import {
   checkReadiness,
-  warmupServices,
+  wakeNodeService,
 } from '../api.js';
 
-const NOTICE_AFTER_MS = 1_200;
-const QUICK_CHECK_TIMEOUT_MS = 10_000;
-const WARMUP_TIMEOUT_MS = 130_000;
-const WARMUP_RETRY_DELAY_MS = 3_000;
-const MAX_WARMUP_ATTEMPTS = 2;
+const NOTICE_AFTER_MS = 2_000;
+const INITIAL_CHECK_TIMEOUT_MS = 5_000;
+const READY_CHECK_TIMEOUT_MS = 10_000;
+const RETRY_INTERVAL_MS = 5_000;
+const DELAYED_AFTER_MS = 180_000;
 
 const sleep = (milliseconds) =>
-  new Promise((resolve) =>
-    window.setTimeout(resolve, milliseconds)
-  );
+  new Promise((resolve) => {
+    window.setTimeout(resolve, milliseconds);
+  });
 
 function isTerminalClientError(status) {
   return (
@@ -29,21 +29,16 @@ function isTerminalClientError(status) {
   );
 }
 
-async function executeWithTimeout(
-  operation,
-  timeoutMs,
-  controllerRef
-) {
+async function checkWithTimeout(timeoutMs, controllerRef) {
   const controller = new AbortController();
   controllerRef.current = controller;
 
-  const timer = window.setTimeout(
-    () => controller.abort(),
-    timeoutMs
-  );
+  const timer = window.setTimeout(() => {
+    controller.abort();
+  }, timeoutMs);
 
   try {
-    return await operation(controller.signal);
+    return await checkReadiness(controller.signal);
   } finally {
     window.clearTimeout(timer);
 
@@ -59,19 +54,24 @@ export function useServiceReadiness() {
 
   const mounted = useRef(true);
   const inFlight = useRef(null);
-  const activeController = useRef(null);
+  const readyController = useRef(null);
+  const nodeWakeController = useRef(null);
 
   const prepare = useCallback(() => {
+    // Evita iniciar varias preparaciones al mismo tiempo.
     if (inFlight.current) {
       return inFlight.current;
     }
 
     const task = (async () => {
+      const startedAt = Date.now();
+
       if (mounted.current) {
         setStatus('checking');
         setShowNotice(false);
       }
 
+      // El aviso solo aparece si la comprobación tarda más de 2 segundos.
       const noticeTimer = window.setTimeout(() => {
         if (mounted.current) {
           setStatus('warming');
@@ -80,21 +80,25 @@ export function useServiceReadiness() {
       }, NOTICE_AFTER_MS);
 
       try {
-        // Comprobación rápida: si ambos servicios están activos,
-        // la aplicación se habilita sin mostrar el aviso.
-        let readiness = null;
+        /*
+         * 1. Comprobación inicial.
+         *
+         * Si Go y Node ya están despiertos, /ready responde 200.
+         * En ese caso terminamos inmediatamente y no llamamos
+         * directamente al /health de Node.
+         */
+        let initialReadiness = null;
 
         try {
-          readiness = await executeWithTimeout(
-            checkReadiness,
-            QUICK_CHECK_TIMEOUT_MS,
-            activeController
+          initialReadiness = await checkWithTimeout(
+            INITIAL_CHECK_TIMEOUT_MS,
+            readyController
           );
         } catch {
-          // Go puede estar despertando.
+          // Go puede estar suspendido o iniciando.
         }
 
-        if (readiness?.ready) {
+        if (initialReadiness?.ready) {
           if (mounted.current) {
             setStatus('ready');
             setShowNotice(false);
@@ -104,8 +108,8 @@ export function useServiceReadiness() {
         }
 
         if (
-          readiness &&
-          isTerminalClientError(readiness.status)
+          initialReadiness &&
+          isTerminalClientError(initialReadiness.status)
         ) {
           if (mounted.current) {
             setStatus('failed');
@@ -115,69 +119,100 @@ export function useServiceReadiness() {
           return false;
         }
 
+        /*
+         * 2. Los servicios no están listos.
+         *
+         * Se muestra el aviso y el navegador envía directamente
+         * una solicitud al /health público de Node para despertarlo.
+         */
         if (mounted.current) {
           setStatus('warming');
           setShowNotice(true);
         }
 
-        // Hasta dos intentos automáticos de calentamiento.
-        for (
-          let attempt = 1;
-          attempt <= MAX_WARMUP_ATTEMPTS;
-          attempt += 1
-        ) {
-          if (!mounted.current) {
-            return false;
-          }
+        const wakeController = new AbortController();
+        nodeWakeController.current = wakeController;
 
-          if (attempt > 1) {
-            await sleep(WARMUP_RETRY_DELAY_MS);
-          }
+        // No usamos esta respuesta para decidir si está listo.
+        // /ready de Go seguirá siendo la fuente de verdad.
+        void wakeNodeService(wakeController.signal);
 
-          let warmup = null;
+        /*
+         * 3. Consultar /ready periódicamente.
+         *
+         * Estas llamadas también mantienen o despiertan Go.
+         * Cuando Go confirma que Node responde, devuelve ready.
+         */
+        while (mounted.current) {
+          let readiness = null;
 
           try {
-            warmup = await executeWithTimeout(
-              warmupServices,
-              WARMUP_TIMEOUT_MS,
-              activeController
+            readiness = await checkWithTimeout(
+              READY_CHECK_TIMEOUT_MS,
+              readyController
             );
           } catch {
-            // Timeout o error de red transitorio.
+            // El backend todavía puede estar iniciando.
           }
 
-          if (warmup?.ready) {
+          if (readiness?.ready) {
             if (mounted.current) {
               setStatus('ready');
               setShowNotice(false);
             }
 
+            nodeWakeController.current?.abort();
+            nodeWakeController.current = null;
+
             return true;
           }
 
           if (
-            warmup &&
-            isTerminalClientError(warmup.status)
+            readiness &&
+            isTerminalClientError(readiness.status)
           ) {
             if (mounted.current) {
               setStatus('failed');
               setShowNotice(true);
             }
 
+            nodeWakeController.current?.abort();
+            nodeWakeController.current = null;
+
             return false;
           }
-        }
 
-        // Los dos intentos terminaron sin un error definitivo.
-        if (mounted.current) {
-          setStatus('delayed');
-          setShowNotice(true);
+          /*
+           * Después de tres minutos deja de consultar automáticamente.
+           * No se muestra como error técnico; queda disponible Reintentar.
+           */
+          if (
+            Date.now() - startedAt >= DELAYED_AFTER_MS
+          ) {
+            if (mounted.current) {
+              setStatus('delayed');
+              setShowNotice(true);
+            }
+
+            nodeWakeController.current?.abort();
+            nodeWakeController.current = null;
+
+            return false;
+          }
+
+          await sleep(RETRY_INTERVAL_MS);
         }
 
         return false;
       } finally {
         window.clearTimeout(noticeTimer);
-        activeController.current = null;
+
+        readyController.current?.abort();
+        readyController.current = null;
+
+        nodeWakeController.current?.abort();
+        nodeWakeController.current = null;
+
         inFlight.current = null;
       }
     })();
@@ -188,11 +223,14 @@ export function useServiceReadiness() {
 
   useEffect(() => {
     mounted.current = true;
+
+    // Se ejecuta automáticamente al abrir o recargar la aplicación.
     prepare();
 
     return () => {
       mounted.current = false;
-      activeController.current?.abort();
+      readyController.current?.abort();
+      nodeWakeController.current?.abort();
     };
   }, [prepare]);
 
