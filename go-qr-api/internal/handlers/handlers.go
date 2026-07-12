@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
@@ -105,42 +104,6 @@ func Ready(client *statsclient.Client) fiber.Handler {
 				"services": fiber.Map{
 					"go":   "ready",
 					"node": "warming",
-				},
-			})
-		}
-
-		return c.JSON(fiber.Map{
-			"status": "ready",
-			"services": fiber.Map{
-				"go":   "ready",
-				"node": "ready",
-			},
-		})
-	}
-}
-
-// Warmup triggers the Node service and waits for it to become available.
-func Warmup(client *statsclient.Client) fiber.Handler {
-	return func(c fiber.Ctx) error {
-		c.Set("Cache-Control", "no-store")
-
-		ctx, cancel := context.WithTimeout(
-			context.Background(),
-			120*time.Second,
-		)
-		defer cancel()
-
-		if err := client.WaitUntilHealthy(ctx); err != nil {
-			log.Printf("node warmup failed: %v", err)
-
-			return c.Status(
-				fiber.StatusServiceUnavailable,
-			).JSON(fiber.Map{
-				"status":    "delayed",
-				"retryable": true,
-				"services": fiber.Map{
-					"go":   "ready",
-					"node": "starting",
 				},
 			})
 		}
