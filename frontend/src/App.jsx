@@ -126,7 +126,7 @@ export default function App() {
               {serviceFailed
                 ? 'El servicio respondió con un error no recuperable. Revisa la configuración del despliegue.'
                 : serviceDelayed
-                  ? 'Render está tardando más de lo habitual. Pulsa Reintentar para continuar.'
+                  ? 'Los dos intentos automáticos terminaron sin respuesta. Pulsa Reintentar para volver a comprobar.'
                   : 'La primera carga puede tardar alrededor de un minuto.'}
             </p>
           </div>
